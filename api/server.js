@@ -11,7 +11,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_DEVICE_ID = process.env.DEVICE_ID || "central_homewise_01";
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "homewise-65bb1";
-const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || "AIzaSyArdNHN_NkjKYtqo2M0_t5Rg1ot6_lBO38";
+const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || "";
 
 // Inicializacao do Firebase Admin SDK com fallback para Firestore REST API
 let db = null;
@@ -98,9 +98,16 @@ function normalizeReading(body) {
     };
 }
 
+function assertFirebaseRestKey() {
+    if (!FIREBASE_API_KEY) {
+        throw new Error("FIREBASE_API_KEY nao configurada. Defina a variavel no arquivo .env ou configure o Firebase Admin SDK.");
+    }
+}
+
 // Funcao auxiliar para salvar no Firestore via REST API
 async function salvarViaRest(reading) {
-    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${FIREBASE_API_KEY}`;
+    assertFirebaseRestKey();
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
     const body = {
         fields: {
             dispositivo_id: { stringValue: reading.dispositivo_id },
@@ -130,13 +137,16 @@ async function salvarViaRest(reading) {
 
 // Health check
 app.get("/api/health", async (req, res) => {
-    return res.status(200).json({
-        sucesso: true,
+    const restPronto = modoFirebase === "admin" || Boolean(FIREBASE_API_KEY);
+    return res.status(restPronto ? 200 : 503).json({
+        sucesso: restPronto,
         api: "online",
-        banco: "conectado",
+        banco: restPronto ? "conectado" : "nao_configurado",
         modo: modoFirebase,
         projeto: FIREBASE_PROJECT_ID,
-        mensagem: "API HomeWise e Firebase Firestore estao funcionando perfeitamente."
+        mensagem: restPronto
+            ? "API HomeWise e Firebase Firestore estao funcionando perfeitamente."
+            : "API online, mas falta configurar FIREBASE_SERVICE_ACCOUNT_KEY (Admin) ou FIREBASE_API_KEY (REST) no .env."
     });
 });
 
@@ -225,8 +235,13 @@ app.get("/api/dashboard", async (req, res) => {
             });
         } else {
             // Fallback via Firestore REST
-            const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${FIREBASE_API_KEY}&pageSize=30`;
+            assertFirebaseRestKey();
+            const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${encodeURIComponent(FIREBASE_API_KEY)}&pageSize=30`;
             const resp = await fetch(url);
+            if (!resp.ok) {
+                const text = await resp.text();
+                throw new Error(`Erro na Firestore REST API (${resp.status}): ${text}`);
+            }
             const data = await resp.json();
             const docs = (data.documents || []).map(doc => {
                 const f = doc.fields || {};
@@ -291,8 +306,13 @@ app.get("/api/historico", async (req, res) => {
                 dados: docs
             });
         } else {
-            const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${FIREBASE_API_KEY}&pageSize=${limit}`;
+            assertFirebaseRestKey();
+            const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/leituras?key=${encodeURIComponent(FIREBASE_API_KEY)}&pageSize=${limit}`;
             const resp = await fetch(url);
+            if (!resp.ok) {
+                const text = await resp.text();
+                throw new Error(`Erro na Firestore REST API (${resp.status}): ${text}`);
+            }
             const data = await resp.json();
             const docs = (data.documents || []).map(doc => {
                 const f = doc.fields || {};

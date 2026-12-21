@@ -1,56 +1,58 @@
-# API HomeWise
+# API HomeWise (Node.js + Express + Cloud Firestore)
 
-API Node.js/Express que recebe leituras do ESP8266 e salva os registros no MySQL.
+API RESTful responsável por validar, normalizar e persistir as leituras de consumo de água e energia enviadas pela Central **ESP8266**, além de fornecer endpoints de consulta para dashboard e histórico.
 
-## 1. Preparar o banco
+---
 
-1. Abra o MySQL Workbench ou o cliente MySQL.
-2. Execute o arquivo sql/schema.sql.
-3. O script cria o banco homewise e a tabela leituras.
+## Arquitetura de Persistência
 
-Se voce ja criou a tabela leituras com uma versao anterior do esquema, adicione a coluna de vazao antes de iniciar a API:
+* **Cloud Firestore (padrão em execução):** suporta autenticação via **Firebase Admin SDK** (`FIREBASE_SERVICE_ACCOUNT_KEY` ou arquivo local `serviceAccountKey.json`, ignorado pelo Git) com fallback automático para a **Firestore REST API** usando `FIREBASE_API_KEY` definida no `.env`.
+* **MySQL (esquema relacional complementar):** o arquivo [`sql/schema.sql`](sql/schema.sql) mantém a modelagem relacional da tabela `leituras` com índice composto `(dispositivo_id, criado_em)` para cenários de persistência SQL local.
 
-```sql
-USE homewise;
-ALTER TABLE leituras
-  ADD COLUMN vazao_l_min DECIMAL(10, 3) NOT NULL DEFAULT 0.000
-  AFTER consumo_agua_litros;
+---
+
+## Configuração Rápida
+
+1. Copie o modelo de variáveis de ambiente:
+```bash
+cp .env.example .env
 ```
 
-Execute esse ALTER somente se a coluna vazao_l_min ainda nao existir.
+2. Edite o arquivo `.env` *(nunca versionar credenciais reais)*:
+```env
+PORT=3000
+DEVICE_ID=central_homewise_01
+CORS_ORIGIN=*
+FIREBASE_PROJECT_ID=homewise-65bb1
 
-Crie um usuario dedicado para a API, usando uma senha sua no lugar do texto de exemplo:
+# Opcao 1 (recomendada): Firebase Admin SDK
+# FIREBASE_SERVICE_ACCOUNT_KEY='{"type":"service_account",...}'
 
-```sql
-CREATE USER 'homewise_app'@'127.0.0.1' IDENTIFIED BY 'SUA_SENHA_FORTE_AQUI';
-GRANT SELECT, INSERT ON homewise.leituras TO 'homewise_app'@'127.0.0.1';
-FLUSH PRIVILEGES;
+# Opcao 2 (fallback REST): Web API Key do projeto Firebase
+FIREBASE_API_KEY=SUA_FIREBASE_API_KEY_AQUI
 ```
 
-Se esse usuario ja existir, use ALTER USER para trocar a senha em vez de executar CREATE USER novamente.
-
-## 2. Configurar a API
-
-Na pasta api, copie .env.example para .env e preencha DB_PASSWORD com a mesma senha definida para homewise_app. O arquivo .env e ignorado pelo Git e nao deve ser publicado.
-
-Instale as dependencias e inicie:
-
+3. Instale as dependências, valide a sintaxe e inicie o servidor:
 ```bash
 npm install
 npm run check
 npm start
 ```
 
-A API escuta na porta definida por PORT (3000 por padrao) e em todas as interfaces de rede, para permitir conexoes do ESP8266 na mesma LAN.
+A API escuta na porta configurada em `PORT` (`3000` por padrão) em `0.0.0.0`, aceitando conexões da Central ESP8266 na mesma rede local.
 
-## 3. Rotas
+---
 
-- GET /api/health — informa se a API e o MySQL estao acessiveis.
-- POST /api/dados — valida e grava uma leitura.
-- GET /api/dashboard?dispositivo_id=central_homewise_01 — devolve a ultima leitura e ate 30 leituras recentes.
-- GET /api/historico?dispositivo_id=central_homewise_01&limite=100 — consulta ate 500 registros.
+## Endpoints
 
-Exemplo de corpo para POST /api/dados:
+| Método | Rota | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Verifica se a API está online e se as credenciais do Firebase estão configuradas. |
+| `POST` | `/api/dados` | Valida limites físicos/tipos e grava uma nova leitura na coleção `leituras`. |
+| `GET` | `/api/dashboard?dispositivo_id=central_homewise_01` | Retorna a última leitura e até 30 registros recentes. |
+| `GET` | `/api/historico?dispositivo_id=central_homewise_01&limite=100` | Retorna até 500 registros históricos. |
+
+### Exemplo de payload (`POST /api/dados`)
 
 ```json
 {
@@ -63,16 +65,7 @@ Exemplo de corpo para POST /api/dados:
 }
 ```
 
-A API tambem aceita os nomes curtos agua, vazao, energia e potencia para facilitar testes antigos.
-
-## 4. Conectar o ESP8266
-
-No arquivo include/config.h, altere HOMEWISE_API_URL para o IP local do computador que executa a API, por exemplo http://192.168.1.25:3000/api/dados.
-
-No arquivo local ignorado pelo GitHub, include/credenciais.h, informe o nome e a senha da rede Wi-Fi. O modelo esta em include/credenciais.h.example. Use uma rede de 2,4 GHz compativel com o ESP8266.
-
-O ESP8266 e o computador precisam estar na mesma rede, e o firewall do computador deve permitir conexoes de entrada na porta 3000. Nao use localhost no ESP8266.
-
-## Observacao sobre o historico
-
-Cada POST grava uma leitura instantanea. Os valores de agua e energia enviados pelo firmware sao acumulados desde o ultimo reset do consumo no proprio dispositivo; portanto, nao some todas as linhas como se fossem consumos independentes. A agregacao por dia deve ser implementada depois que a regra de virada do dia estiver usando data/hora reais.
+### Validações aplicadas no Back-end
+* Limite de payload JSON em `32kb` e tratamento padronizado de JSON malformado (`HTTP 400`).
+* Verificação de faixas físicas válidas (ex.: tensão `0–300 V`, vazão `0–10.000 L/min`, potência `0–100.000 W`, valores não negativos e tamanho máximo de `dispositivo_id`).
+* Compatibilidade com aliases curtos (`agua`, `vazao`, `energia`, `potencia`, `tensao`) para testes rápidos.
