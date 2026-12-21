@@ -30,20 +30,22 @@ flowchart LR
     A["Sensor YF-S201 (Água)"] --> C["Central HomeWise\nESP8266 (C++ / PlatformIO)"]
     B["PZEM-004T v3 (Energia AC)"] --> C
     C --> D["Display OLED SSD1306\n(Leitura Local I2C)"]
-    C -->|"HTTPS / TLS (10s)\nou HTTP POST JSON"| E["API Back-end\nNode.js + Express 5"]
-    C -->|"Ingestão Direta REST\n(BearSSL + NTP)"| F["Google Cloud Firestore\n+ Regras RBAC / LGPD"]
-    E --> F
+    C -->|"Ingestão Direta HTTPS/TLS (10s)\n(Produção / 100% Online)"| F["Google Cloud Firestore\n+ Regras RBAC / LGPD"]
+    C -.->|"Modo Alternativo / Local\n(HTTP POST JSON)"| E["API Back-end\nNode.js + Express 5"]
+    E -.-> F
     E -.->|"Schema Relacional"| G["MySQL"]
     F -->|"onSnapshot Tempo Real"| H["App Mobile\nReact Native + Expo + TS"]
 ```
+
+> **Decisão arquitetural da entrega final:** para o sistema funcionar **100% online** sem depender de um computador ou servidor local ligado, a versão final do firmware envia as leituras diretamente ao **Google Cloud Firestore via HTTPS/TLS** (com validação estrutural/física e RBAC aplicados em `firestore.rules`). A **API REST em Node.js + Express 5 (`api/`)** permanece mantida no repositório como camada intermediária/alternativa com validação de payload e consultas REST.
 
 ---
 
 ## Principais Destaques Técnicos
 
 ### Back-end, Dados & Segurança
-* **API RESTful (`api/server.js`):** construída em **Node.js + Express 5**, com normalização e validação rigorosa de payload (limites físicos de tensão, vazão, potência e energia), controle de CORS, limite de corpo JSON (`32kb`) e inicialização com **Firebase Admin SDK** + fallback resiliente via **Firestore REST API**.
-* **Segurança em Nuvem (`firestore.rules`):** regras granulares de segurança com controle de acesso por papéis (**RBAC**: `morador`, `admin`, `suporte`), bloqueio contra escalonamento de privilégios, isolamento **multitenant** por `dispositivo_id`, imutabilidade dos logs de telemetria (`leituras`) e suporte à exclusão de conta em conformidade com a **LGPD**.
+* **Ingestão Direta em Nuvem + Segurança (`firestore.rules`):** na versão final, o ESP8266 grava diretamente no **Cloud Firestore** via HTTPS/TLS, com regras granulares de segurança validando tipos e faixas físicas, controle de acesso por papéis (**RBAC**: `morador`, `admin`, `suporte`), bloqueio contra escalonamento de privilégios, isolamento **multitenant** por `dispositivo_id`, imutabilidade dos logs de telemetria (`leituras`) e exclusão de conta em conformidade com a **LGPD**.
+* **API RESTful (`api/server.js`):** desenvolvida e mantida no repositório em **Node.js + Express 5** como camada intermediária/alternativa, com normalização e validação rigorosa de payload (limites físicos de tensão, vazão, potência e energia), controle de CORS, limite de corpo JSON (`32kb`) e suporte a **Firebase Admin SDK** com fallback via **Firestore REST API**.
 * **Otimização de Custos & Persistência:** modelagem híbrida preparada para **Cloud Firestore** (com downsampling diário em `consumo_diario` e envio espaçado a cada 10s — 8.640 gravações/dia dentro do plano gratuito Spark) e esquema relacional **MySQL** (`api/sql/schema.sql`) com índice composto `(dispositivo_id, criado_em)`.
 
 ### Firmware & Hardware Embarcado (`src/`, `include/`)
